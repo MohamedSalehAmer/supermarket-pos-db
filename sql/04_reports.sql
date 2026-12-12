@@ -1,19 +1,30 @@
- select branch_name , sum(total) as total_sales from vw_invoice_details
- group by  branch_name 
+USE SupermarketPOS
+GO
 
- select top 5 (product_name) , sum(quantity) as total_quantity from vw_invoice_details
- group by product_name
- order by total_quantity desc
+-- 
+-- Report 1: Total sales per branch
+SELECT branch_name, SUM(total) AS total_sales
+FROM vw_invoice_details
+GROUP BY branch_name;
 
- with vip_product as(
- select departement_name , product_name ,sum(quantity) as total_quantity
- ,row_number() over (partition by departement_name order by sum(quantity) desc) as rn
- from products p , departement d , sold_product s
- where p.departement_number = d.departement_number
- and p.product_code = s.product_code
- group by departement_name , product_name 
+-- 
+-- Report 2: Top 5 best-selling products (by quantity)
+-- 
+SELECT TOP 5 product_name, SUM(quantity) AS total_quantity
+FROM vw_invoice_details
+GROUP BY product_name
+ORDER BY total_quantity DESC;
 
- )
- select * from vip_product
- where total_sales = 1
-  order by total_quantity desc
+-- Report 3: Best-selling product in each department
+-- 
+WITH vip_product AS (
+    SELECT departement_name, product_name, SUM(quantity) AS total_quantity,
+           ROW_NUMBER() OVER (PARTITION BY departement_name ORDER BY SUM(quantity) DESC) AS rn
+    FROM products p, departement d, sold_product s
+    WHERE p.departement_number = d.departement_number
+      AND p.product_code = s.product_code
+    GROUP BY departement_name, product_name
+)
+SELECT * FROM vip_product
+WHERE rn = 1
+ORDER BY total_quantity DESC;
