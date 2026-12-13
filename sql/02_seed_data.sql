@@ -184,3 +184,45 @@ VALUES
 (2, 105, 1007,  22.00,  20.00, '2026-12-03'),
 (3, 101, 1013, 245.00, 230.00, '2026-12-05')
 GO
+
+CREATE OR ALTER view vw_invoice_details
+as 
+select i.invoice_id ,date_of_invoice , branch_name , employee_name , customer_name 
+, product_name , quantity , price ,(quantity * price ) as total
+from sold_product sp INNER JOIN invoice i on   sp.invoice_id = i.invoice_id
+INNER JOIN branch  b ON i.branch_number = b.branch_number
+left join customer c on c.customer_id = i.customer_id
+inner join employee e on e.employee_id = i.employee_id
+inner join products p on p.product_code = sp.product_code
+
+
+
+create or alter view vw_invoice_details
+as 
+select i.invoice_id , date_of_invoice , branch_name 
+, employee_name , isnull( customer_name,N'عميل غير مسجل') as customer_name , product_name , quantity , price , (quantity * price) as total
+ from invoice i inner join sold_product sp on i.invoice_id = sp.invoice_id
+ left join customer c on c.customer_id = i.customer_id
+ inner join branch b on b.branch_number = i.branch_number
+ inner join products p on p.product_code = sp.product_code
+ inner join employee e on e.employee_id = i.employee_id
+
+ select branch_name , sum(total) as total_sales from vw_invoice_details
+ group by  branch_name 
+
+ select top 5 (product_name) , sum(quantity) as total_quantity from vw_invoice_details
+ group by product_name
+ order by total_quantity desc
+
+ with vip_product as(
+ select departement_name , product_name ,sum(quantity) as total_quantity
+ ,row_number() over (partition by departement_name order by sum(quantity) desc) as rn
+ from products p , departement d , sold_product s
+ where p.departement_number = d.departement_number
+ and p.product_code = s.product_code
+ group by departement_name , product_name 
+
+ )
+ select * from vip_product
+ where total_sales = 1
+  order by total_quantity desc
