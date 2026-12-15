@@ -7,7 +7,10 @@ GO
 -- The employee must be a cashier in the same branch
 -- Returns the new invoice number
 -- =========================================
-CREATE OR ALTER PROCEDURE sp_create_invoice
+DROP PROCEDURE IF EXISTS sp_create_invoice
+GO
+
+CREATE PROCEDURE sp_create_invoice
     @branch_number   INT,
     @employee_id     INT,
     @type_of_payment VARCHAR(20),
@@ -36,33 +39,63 @@ GO
 
 
 -- =========================================
--- Procedure 2: Add a product to an invoice  (stage 2 - transaction comes next)
--- Takes the current price from products, checks stock, then reduces it
+-- Procedure 2: Add a product to an invoice
+-- - Takes the current price from products and the branch from the invoice
+-- - Rejects zero/negative quantity and quantity larger than stock
+-- - If the product is already on the invoice, increases its quantity (upsert)
+-- - Stock update and invoice line run in ONE transaction
 -- =========================================
-CREATE OR ALTER PROCEDURE sp_add_invoice_item
+DROP PROCEDURE IF EXISTS sp_add_invoice_item
+GO
+
+CREATE PROCEDURE sp_add_invoice_item
     @invoice_id   INT,
     @product_code INT,
     @quantity     INT
 AS
 BEGIN
+    SET XACT_ABORT ON
+
     DECLARE @price_now DECIMAL(10,2)
     SET @price_now = (SELECT saleprice FROM products WHERE product_code = @product_code)
 
     DECLARE @branch_number INT
     SET @branch_number = (SELECT branch_number FROM invoice WHERE invoice_id = @invoice_id)
 
+    IF @quantity <= 0
+        THROW 50005, N'برجاء ادخال قيمه صحيحه', 1
+
     IF (SELECT quantity FROM stock
-        WHERE branch_number = @branch_number AND product_code = @product_code) < @quantity
-        THROW 50002, N'الكميه المطلوبه اكثر من المتاح في المخزن', 1
+        WHERE product_code = @product_code AND branch_number = @branch_number) < @quantity
+        THROW 50003, N'هذه الكميه غير متوفره في المخزن', 1
 
-    UPDATE stock
-    SET quantity = quantity - @quantity
-    WHERE branch_number = @branch_number AND product_code = @product_code
+    BEGIN TRY
+        BEGIN TRANSACTION
 
-    INSERT INTO sold_product (invoice_id, product_code, quantity, price)
-    VALUES (@invoice_id, @product_code, @quantity, @price_now)
+            UPDATE stock
+            SET quantity = quantity - @quantity
+            WHERE branch_number = @branch_number AND product_code = @product_code
+
+            IF EXISTS (SELECT 1 FROM sold_product
+                       WHERE product_code = @product_code AND invoice_id = @invoice_id)
+                UPDATE sold_product
+                SET quantity = quantity + @quantity
+                WHERE product_code = @product_code AND invoice_id = @invoice_id
+            ELSE
+                INSERT INTO sold_product (invoice_id, product_code, quantity, price)
+                VALUES (@invoice_id, @product_code, @quantity, @price_now)
+
+        COMMIT TRANSACTION
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
 END
 GO
--- Test:
--- EXEC sp_add_invoice_item 21, 1001, 2
--- SELECT * FROM stock WHERE branch_number = 1 AND product_code = 1001
+-- Test (after creating invoice 21):
+-- EXEC sp_add_invoice_item 21, 1001, 2    -- adds milk x2, stock 8 -> 6
+-- EXEC sp_add_invoice_item 21, 1001, 2    -- same product again: line becomes x4, stock 4
+-- EXEC sp_add_invoice_item 21, 1002, 0    -- error: invalid quantity
+-- EXEC sp_add_invoice_item 21, 1015, 50   -- error: not enough stock
