@@ -65,7 +65,7 @@ create table invoice
 
 create table prices
 (price_id int not null constraint pk_prices_price_id primary key
-,employee_id int not null,product_code int not null 
+,employee_id int null,product_code int not null 
 ,new_price decimal(10,2) not null constraint ck_prices_new_Price check(new_price > 0)
 ,old_price decimal(10,2) not null constraint ck_prices_old_Price check(old_price > 0),date_of_change_price date not null )
 
